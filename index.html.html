@@ -1,0 +1,1487 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 酒吧 360° 沉浸式環景模擬｜Less Perfect More Interesting</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06080c;
+      color: #f3f6fb;
+      font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      cursor: grab;
+    }
+    #canvas-container:active { cursor: grabbing; }
+
+    .glass {
+      background: rgba(10, 14, 22, 0.74);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+    }
+    .nav-btn {
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+    .nav-btn:hover {
+      background: rgba(56, 152, 255, 0.2);
+      border-color: rgba(80, 165, 255, 0.55);
+      color: #fff;
+    }
+    .nav-btn.active {
+      background: linear-gradient(135deg, rgba(40, 118, 255, 0.48), rgba(22, 62, 148, 0.65));
+      border-color: rgba(105, 182, 255, 0.9);
+      color: #fff;
+      box-shadow: 0 0 16px rgba(45, 125, 255, 0.42);
+    }
+    .map-zone {
+      transition: fill 0.2s ease, stroke 0.2s ease;
+      cursor: pointer;
+    }
+    .map-zone:hover {
+      fill: rgba(56, 152, 255, 0.34);
+      stroke: rgba(130, 195, 255, 0.95);
+    }
+    .map-zone.active {
+      fill: rgba(40, 120, 255, 0.42);
+      stroke: #7ec2ff;
+      stroke-width: 1.8;
+    }
+    .hide-scroll::-webkit-scrollbar { display: none; }
+    .hide-scroll { -ms-overflow-style: none; scrollbar-width: none; }
+
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #101829 0%, #05070b 72%);
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+    }
+    #loader.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .spinner {
+      width: 46px;
+      height: 46px;
+      border-radius: 9999px;
+      border: 2px solid rgba(56, 152, 255, 0.18);
+      border-top-color: #3898ff;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 50;
+      transform: translate(-50%, -140%);
+      transition: opacity 0.12s ease;
+    }
+    .dim-label {
+      position: fixed;
+      pointer-events: none;
+      z-index: 15;
+      transform: translate(-50%, -50%);
+      background: rgba(8, 12, 20, 0.82);
+      border: 1px solid rgba(90, 165, 255, 0.5);
+      color: #dbeafe;
+      font-size: 11px;
+      line-height: 1.25;
+      padding: 4px 8px;
+      border-radius: 8px;
+      text-align: center;
+      white-space: nowrap;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <!-- 載入畫面 -->
+  <div id="loader">
+    <div class="spinner mb-4"></div>
+    <div class="text-sm tracking-[0.26em] text-blue-300/95 uppercase font-light">Less Perfect More Interesting</div>
+    <div id="loader-text" class="text-xs text-slate-400 mt-2">正在建構 360° 沉浸式酒吧空間與加寬 26m² 廚房...</div>
+  </div>
+
+  <!-- WebGL 錯誤提示框 -->
+  <div id="error-box" class="hidden fixed inset-0 z-90 flex items-center justify-center bg-slate-950/95 p-6">
+    <div class="glass max-w-md rounded-2xl p-6 text-center border border-red-400/40">
+      <div class="text-base font-medium text-red-300 mb-2">3D 引擎載入失敗</div>
+      <p id="error-msg" class="text-sm text-slate-300 leading-relaxed">
+        無法載入 Three.js 資源，請確認網路連線後重新整理頁面。
+      </p>
+      <button onclick="location.reload()" class="mt-4 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs text-white transition">重新整理</button>
+    </div>
+  </div>
+
+  <!-- 3D 畫布 -->
+  <div id="canvas-container"></div>
+
+  <!-- 3D 尺寸標註層 -->
+  <div id="dim-labels-layer" class="hidden fixed inset-0 pointer-events-none z-15"></div>
+
+  <!-- 滑鼠懸停提示 -->
+  <div id="tooltip" class="hidden glass px-3 py-1.5 rounded-full text-xs text-blue-100 border border-blue-400/40"></div>
+
+  <!-- 左上角品牌資訊與精簡控制面板 -->
+  <div class="fixed top-3 left-3 z-20 flex flex-col gap-2 max-w-[260px] sm:max-w-[276px]">
+    <div class="glass rounded-2xl px-3.5 py-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-blue-400 shadow-[0_0_10px_#3898ff]"></span>
+          <h1 class="text-xs sm:text-sm font-medium tracking-wide text-white">NOIR BAR 360° 實景模擬</h1>
+        </div>
+        <button id="btn-ctrl-toggle" class="text-[10px] text-blue-300 hover:text-white px-1.5 py-0.5 rounded bg-white/5 border border-white/10">收合</button>
+      </div>
+      <div class="flex items-center justify-between mt-1">
+        <span id="zone-title" class="text-xs font-medium text-blue-300">入口全景</span>
+        <span id="zone-area" class="text-[10px] text-slate-400">主空間 12m × 16.5m</span>
+      </div>
+      <p id="zone-desc" class="text-[11px] text-slate-300/90 leading-snug mt-0.5">
+        拖曳 360° 環視、滾輪縮放視角、WASD 走動，點擊地面光環傳送或門扇開關。
+      </p>
+    </div>
+
+    <div id="ctrl-panel" class="glass rounded-2xl p-2.5 flex flex-col gap-2">
+      <!-- 視角模式切換 -->
+      <div class="grid grid-cols-2 gap-1">
+        <button id="btn-mode-360" class="nav-btn active py-1.5 px-2 rounded-lg border border-white/10 text-[11px] text-slate-200">360° 環景</button>
+        <button id="btn-mode-dollhouse" class="nav-btn py-1.5 px-2 rounded-lg border border-white/10 text-[11px] text-slate-200">立體俯視 (模型盒)</button>
+      </div>
+
+      <!-- 燈光氛圍 -->
+      <div class="grid grid-cols-3 gap-1">
+        <button data-mood="dark" class="mood-btn nav-btn active py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-200">暗調酒吧</button>
+        <button data-mood="bright" class="mood-btn nav-btn py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-200">明亮檢視</button>
+        <button data-mood="warm" class="mood-btn nav-btn py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-200">微醺暖夜</button>
+      </div>
+
+      <!-- 輔助開關 -->
+      <div class="grid grid-cols-3 gap-1">
+        <button id="btn-autorotate" class="nav-btn py-1.5 rounded-lg border border-white/10 text-[10px] text-slate-200">自動環視</button>
+        <button id="btn-dims" class="nav-btn py-1.5 rounded-lg border border-white/10 text-[10px] text-slate-200">尺寸標註</button>
+        <button id="btn-reset" class="nav-btn py-1.5 rounded-lg border border-white/10 text-[10px] text-slate-200">重置視角</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右上角可折疊 2D 平面雷達小地圖（含即時 FOV 視野扇形） -->
+  <div class="fixed top-3 right-3 z-20 flex flex-col items-end gap-1.5">
+    <button id="btn-map-toggle" class="glass nav-btn px-3 py-1.5 rounded-xl text-[11px] text-slate-200 flex items-center gap-1.5">
+      <span>雷達小地圖</span>
+      <svg id="map-chevron" class="w-3.5 h-3.5 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+      </svg>
+    </button>
+
+    <div id="map-panel" class="glass rounded-2xl p-2 w-[178px] sm:w-[206px]">
+      <svg id="minimap" viewBox="0 0 120 165" class="w-full h-auto rounded-xl bg-slate-950/85 border border-white/10">
+        <!-- 座標對應：world X (-6~+6) -> svg X (0~120), world Z (-8.25~+8.25) -> svg Y (0~165) -->
+        <!-- 員工休息室 X:-6~0, Z:-8.25~-4.25 -> (0,0,60,40) -->
+        <rect data-zone="staff" x="0" y="0" width="60" height="40" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.3)" stroke-width="0.8" class="map-zone" />
+        <text x="30" y="19" text-anchor="middle" fill="#cbd5e1" font-size="6.8" pointer-events="none">員工休息室</text>
+        <text x="30" y="28" text-anchor="middle" fill="#64748b" font-size="5.2" pointer-events="none">24m²</text>
+
+        <!-- 廁所 X:0~+6, Z:-8.25~-4.25 -> (60,0,60,40) -->
+        <rect data-zone="toilet" x="60" y="0" width="60" height="40" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.3)" stroke-width="0.8" class="map-zone" />
+        <text x="90" y="19" text-anchor="middle" fill="#cbd5e1" font-size="6.8" pointer-events="none">廁所</text>
+        <text x="90" y="28" text-anchor="middle" fill="#64748b" font-size="5.2" pointer-events="none">24m²</text>
+
+        <!-- 走廊 X:-6~+6, Z:-4.25~-2.05 -> (0,40,120,22) -->
+        <rect data-zone="corridor" x="0" y="40" width="120" height="22" fill="rgba(45,125,255,0.12)" stroke="rgba(255,255,255,0.3)" stroke-width="0.8" class="map-zone" />
+        <text x="60" y="53" text-anchor="middle" fill="#93c5fd" font-size="6.4" pointer-events="none">走廊 (12m × 2.2m)</text>
+
+        <!-- 左後壁龕 / 相框牆 X:-6~-2.2, Z:-2.05~+0.8 -> (0,62,38,28.5) -->
+        <rect data-zone="tables" x="0" y="62" width="38" height="28.5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="0.7" class="map-zone" />
+        <text x="19" y="78" text-anchor="middle" fill="#94a3b8" font-size="5.6" pointer-events="none">壁龕/相框牆</text>
+
+        <!-- 中央過道 X:-2.2~-0.2, Z:-2.05~+2.15 -->
+        <rect data-zone="corridor" x="38" y="62" width="20" height="42" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" class="map-zone" />
+
+        <!-- 加寬廚房 X:-0.2~+6.0, Z:-2.05~+2.15 -> (58,62,62,42) -->
+        <rect data-zone="kitchen" x="58" y="62" width="62" height="42" fill="rgba(56,152,255,0.16)" stroke="#60a5fa" stroke-width="1" class="map-zone" />
+        <text x="89" y="81" text-anchor="middle" fill="#dbeafe" font-size="7.2" font-weight="600" pointer-events="none">廚房 (加寬)</text>
+        <text x="89" y="90" text-anchor="middle" fill="#93c5fd" font-size="5.5" pointer-events="none">6.2×4.2 · 26m²</text>
+
+        <!-- 圓桌區 X:-6~0, Z:+0.8~+8.25 -> (0,90.5,60,74.5) -->
+        <rect data-zone="tables" x="0" y="90.5" width="60" height="74.5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="0.7" class="map-zone" />
+        <rect x="2" y="97.5" width="7" height="53" rx="1" fill="rgba(148,163,184,0.28)" pointer-events="none" />
+        <circle cx="17.5" cy="108.5" r="4.2" fill="none" stroke="#eab308" stroke-width="1" pointer-events="none" />
+        <circle cx="17.5" cy="124.5" r="4.2" fill="none" stroke="#eab308" stroke-width="1" pointer-events="none" />
+        <circle cx="17.5" cy="140.5" r="4.2" fill="none" stroke="#eab308" stroke-width="1" pointer-events="none" />
+        <text x="39" y="128" text-anchor="middle" fill="#cbd5e1" font-size="6.4" pointer-events="none">圓桌區</text>
+
+        <!-- 吧台與吧台位 X:0~+6, Z:+2.15~+8.25 -> (60,104,60,61) -->
+        <rect data-zone="barSeats" x="60" y="104" width="60" height="61" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="0.7" class="map-zone" />
+        <!-- 黃色 L 型吧台 -->
+        <path data-zone="bar" d="M 85 112.5 L 91.8 112.5 L 91.8 139.7 L 119.5 139.7 L 119.5 146.5 L 85 146.5 Z" fill="rgba(56,152,255,0.42)" stroke="#3898ff" stroke-width="0.9" class="map-zone" />
+        <!-- 6 張高腳椅點位 -->
+        <circle cx="79.5" cy="119" r="2.2" fill="#f97316" pointer-events="none" />
+        <circle cx="79.5" cy="129.5" r="2.2" fill="#f97316" pointer-events="none" />
+        <circle cx="79.5" cy="140" r="2.2" fill="#f97316" pointer-events="none" />
+        <circle cx="92.5" cy="152" r="2.2" fill="#f97316" pointer-events="none" />
+        <circle cx="103.5" cy="152" r="2.2" fill="#f97316" pointer-events="none" />
+        <circle cx="114.5" cy="152" r="2.2" fill="#f97316" pointer-events="none" />
+        <text x="106" y="128" text-anchor="middle" fill="#e2e8f0" font-size="6" pointer-events="none">吧台</text>
+
+        <!-- 入口玻璃門 & 落地窗 -->
+        <line x1="12" y1="164.2" x2="26" y2="164.2" stroke="#38bdf8" stroke-width="2.6" pointer-events="none" />
+        <line x1="26" y1="164.2" x2="120" y2="164.2" stroke="rgba(125,211,252,0.5)" stroke-width="1.6" pointer-events="none" />
+
+        <!-- 即時攝影機 FOV 視野扇形與紅藍圓點 -->
+        <path id="radar-fov" d="" fill="rgba(56,152,255,0.34)" stroke="rgba(147,197,253,0.75)" stroke-width="0.6" pointer-events="none" />
+        <circle id="radar-dot" cx="44" cy="153" r="3" fill="#ff4d6d" stroke="#ffffff" stroke-width="1.2" pointer-events="none" />
+      </svg>
+      <div class="flex items-center justify-between text-[9px] text-slate-400 px-1 mt-1">
+        <span>點擊區域傳送</span>
+        <span class="text-blue-300">扇形 = 360° 視野</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部浮動導覽列 -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-5xl flex justify-center">
+    <div class="glass rounded-2xl p-1.5 flex items-center gap-1 overflow-x-auto hide-scroll max-w-full">
+      <button data-zone="entrance" class="zone-btn nav-btn active px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">入口全景</button>
+      <button data-zone="barSeats" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">吧台位</button>
+      <button data-zone="bar" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">L型吧台內部</button>
+      <button data-zone="tables" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">圓桌區</button>
+      <button data-zone="corridor" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">走廊</button>
+      <button data-zone="kitchen" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-blue-200 font-medium">廚房 (26m²)</button>
+      <button data-zone="toilet" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">廁所</button>
+      <button data-zone="staff" class="zone-btn nav-btn px-3 py-2 rounded-xl border border-transparent text-xs text-slate-200">員工休息室</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 0. 穩健載入檢查
+      // =========================================================================
+      if (typeof THREE === 'undefined') {
+        document.getElementById('loader').classList.add('hidden');
+        document.getElementById('error-box').classList.remove('hidden');
+        return;
+      }
+
+      // =========================================================================
+      // 1. 空間常數與點位設定（嚴格遵守圖一佈局，廚房加寬至 6.2m × 4.2m = 26m²）
+      // X: -6.0 ~ +6.0 (寬 12.0m), Z: -8.25 ~ +8.25 (深 16.5m), Y: 0 ~ 3.8m
+      // =========================================================================
+      const ROOM_W = 12.0;
+      const ROOM_D = 16.5;
+      const WALL_H = 3.8;
+      const WALL_T = 0.16;
+
+      // yaw = 0 時面向 -Z；yaw = +Math.PI/2 面向 -X；yaw = -Math.PI/2 面向 +X
+      const ZONES = {
+        entrance: {
+          name: '入口全景',
+          area: '主空間 12.0m × 16.5m',
+          desc: '左側燭光圓桌與藍光沙發、右側 L 型吧台與霓虹酒牆、正前方相框牆與寬敞廚房傳菜窗。',
+          pos: new THREE.Vector3(-1.6, 1.62, 7.05),
+          yaw: -0.26,
+          pitch: -0.02,
+          fov: 68,
+          openDoors: []
+        },
+        barSeats: {
+          name: '吧台位',
+          area: '6 張曲面高腳椅區',
+          desc: '面向冷電光藍 LED 燈帶 L 型吧台、拱形暖光酒牆與「Less Perfect More Interesting」霓虹字。',
+          pos: new THREE.Vector3(0.4, 1.56, 5.2),
+          yaw: -1.18,
+          pitch: -0.02,
+          fov: 66,
+          openDoors: []
+        },
+        bar: {
+          name: 'L型吧台內部',
+          area: '內坑寬度 > 2.2m',
+          desc: '調酒師視角：不鏽鋼水槽、製冰機、雪克杯組，往北直通寬敞 26m² 廚房工作區。',
+          pos: new THREE.Vector3(4.35, 1.62, 4.35),
+          yaw: 1.95,
+          pitch: -0.05,
+          fov: 70,
+          openDoors: []
+        },
+        tables: {
+          name: '圓桌區',
+          area: '連牆沙發 + 3 圓桌',
+          desc: '深炭灰垂直車縫沙發、冷藍洗牆燈帶、黑底白紋大理石圓桌與搖曳暖橘燭杯。',
+          pos: new THREE.Vector3(-2.1, 1.52, 5.9),
+          yaw: 0.58,
+          pitch: -0.04,
+          fov: 66,
+          openDoors: []
+        },
+        corridor: {
+          name: '走廊',
+          area: '12.0m × 2.2m · 26.4m²',
+          desc: '「TALK / SHARE / CONNECT」發光玻璃門後，整排冷藍天花燈槽與踢腳洗牆光。',
+          pos: new THREE.Vector3(-1.15, 1.6, -3.15),
+          yaw: -0.1,
+          pitch: 0.0,
+          fov: 70,
+          openDoors: ['corridor']
+        },
+        kitchen: {
+          name: '廚房（加寬 26m²）',
+          area: '6.2m × 4.2m · 26.0m²',
+          desc: '極致寬敞 U 型商務料理台，中央保留約 2.7m 寬走道，360° 旋轉完全無壓迫感！',
+          pos: new THREE.Vector3(2.8, 1.64, 0.05),
+          yaw: -1.15,
+          pitch: -0.05,
+          fov: 74,
+          openDoors: ['corridor']
+        },
+        toilet: {
+          name: '廁所',
+          area: '6.0m × 4.0m · 24.0m²',
+          desc: '暗調微水泥精品風：雙盆黑大理石洗手台、兩面拱形背光鏡與深炭灰隔間門。',
+          pos: new THREE.Vector3(2.6, 1.58, -5.2),
+          yaw: -0.35,
+          pitch: -0.03,
+          fov: 70,
+          openDoors: ['toilet', 'corridor']
+        },
+        staff: {
+          name: '員工休息室',
+          area: '6.0m × 4.0m · 24.0m²',
+          desc: '深灰布質沙發、黑大理石茶几、一整排消光黑員工置物櫃與迷你咖啡吧台。',
+          pos: new THREE.Vector3(-2.6, 1.58, -5.2),
+          yaw: 0.35,
+          pitch: -0.03,
+          fov: 70,
+          openDoors: ['staff', 'corridor']
+        }
+      };
+
+      const DIM_LABELS = [
+        { text: '廚房（加寬）<br/>6.2m × 4.2m · 26.0m²', pos: new THREE.Vector3(2.9, 1.8, 0.05) },
+        { text: '員工休息室<br/>6.0m × 4.0m · 24.0m²', pos: new THREE.Vector3(-3.0, 1.8, -6.25) },
+        { text: '廁所<br/>6.0m × 4.0m · 24.0m²', pos: new THREE.Vector3(3.0, 1.8, -6.25) },
+        { text: '走廊<br/>12.0m × 2.2m', pos: new THREE.Vector3(-2.5, 1.8, -3.15) },
+        { text: 'L型吧台與內坑<br/>內寬 > 2.2m', pos: new THREE.Vector3(4.3, 1.8, 4.35) },
+        { text: '圓桌沙發區<br/>3 圓桌 + 連牆沙發', pos: new THREE.Vector3(-4.0, 1.8, 4.2) }
+      ];
+
+      // =========================================================================
+      // 2. 初始化場景與渲染器
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x06080d);
+      scene.fog = new THREE.FogExp2(0x06080d, 0.022);
+
+      const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 110);
+      camera.rotation.order = 'YXZ';
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.18;
+      container.appendChild(renderer.domElement);
+
+      // =========================================================================
+      // 3. 自製絲滑阻尼雙模式攝影機控制器（360° 環景 + 立體俯視模型盒）
+      // =========================================================================
+      let viewMode = '360'; // '360' | 'dollhouse'
+      let currentZone = 'entrance';
+      let autoRotate = false;
+      let showDims = false;
+
+      const camState = {
+        pos: ZONES.entrance.pos.clone(),
+        targetPos: ZONES.entrance.pos.clone(),
+        yaw: ZONES.entrance.yaw,
+        targetYaw: ZONES.entrance.yaw,
+        pitch: ZONES.entrance.pitch,
+        targetPitch: ZONES.entrance.pitch,
+        fov: ZONES.entrance.fov,
+        targetFov: ZONES.entrance.fov,
+        // Dollhouse 俯視軌道參數
+        orbitYaw: -0.45,
+        targetOrbitYaw: -0.45,
+        orbitPitch: 0.92,
+        targetOrbitPitch: 0.92,
+        orbitDist: 20.5,
+        targetOrbitDist: 20.5,
+        orbitCenter: new THREE.Vector3(0, 0.5, 0)
+      };
+
+      const keys = {};
+      const ceilingGroup = new THREE.Group();
+      const southGlassFade = [];
+      const doorControllers = {};
+      const interactiveMeshes = [];
+      const hotspotItems = [];
+      const candleFlames = [];
+      const moodLights = { ambient: null, hemi: null, dir: null, points: [] };
+
+      // =========================================================================
+      // 4. Canvas 程式化 PBR 貼圖（零外部圖片依賴，絕不破圖）
+      // =========================================================================
+      function createGlowTexture(colorStr) {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(128, 128, 4, 128, 128, 124);
+        g.addColorStop(0, colorStr);
+        g.addColorStop(0.45, colorStr.replace(/[\d.]+\)$/, '0.35)'));
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 256);
+        const tex = new THREE.CanvasTexture(c);
+        return tex;
+      }
+
+      function createMicroCementTexture(base = '#23262d', noise = 24, rep = 2) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = base;
+        ctx.fillRect(0, 0, 512, 512);
+        const img = ctx.getImageData(0, 0, 512, 512);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const n = (Math.random() - 0.5) * noise;
+          d[i] = Math.max(0, Math.min(255, d[i] + n));
+          d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+          d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+        }
+        ctx.putImageData(img, 0, 0);
+        for (let i = 0; i < 70; i++) {
+          const x = Math.random() * 512, y = Math.random() * 512, r = 28 + Math.random() * 88;
+          const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+          const a = 0.03 + Math.random() * 0.05;
+          g.addColorStop(0, Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a * 1.5})`);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(rep, rep);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createTileFloorTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1e2229';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 90; i++) {
+          const x = Math.random() * 512, y = Math.random() * 512, r = 20 + Math.random() * 75;
+          const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+          g.addColorStop(0, Math.random() > 0.5 ? 'rgba(95,108,125,0.06)' : 'rgba(5,7,10,0.09)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(7,9,13,0.9)';
+        ctx.lineWidth = 3;
+        for (let k = 0; k <= 512; k += 256) {
+          ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, 512); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(512, k); ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(6, 8);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createMarbleTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#13161b';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let v = 0; v < 24; v++) {
+          ctx.beginPath();
+          let x = Math.random() * 512, y = Math.random() * 512;
+          ctx.moveTo(x, y);
+          for (let s = 0; s < 14; s++) {
+            x += (Math.random() - 0.35) * 65;
+            y += (Math.random() - 0.45) * 55;
+            ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = v % 3 === 0 ? 'rgba(225,232,240,0.44)' : 'rgba(155,165,180,0.2)';
+          ctx.lineWidth = v % 5 === 0 ? 2.2 : 1.0;
+          ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createNeonSignTexture() {
+        const c = document.createElement('canvas');
+        c.width = 1024; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, 1024, 512);
+        const lines = ['Less', 'Perfect', 'More', 'Interesting'];
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'italic 500 94px Georgia, "Times New Roman", serif';
+        ctx.shadowColor = '#286cff';
+        ctx.shadowBlur = 36;
+        ctx.fillStyle = '#5bb0ff';
+        lines.forEach((t, i) => ctx.fillText(t, 512, 92 + i * 108));
+        ctx.shadowColor = '#9bd6ff';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#edf7ff';
+        lines.forEach((t, i) => ctx.fillText(t, 512, 92 + i * 108));
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createPhotoWallTexture() {
+        const c = document.createElement('canvas');
+        c.width = 768; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, 768, 512);
+        const cols = 7, rows = 4;
+        const padX = 24, padY = 24, gapX = 14, gapY = 14;
+        const fw = (768 - padX * 2 - gapX * (cols - 1)) / cols;
+        const fh = (512 - padY * 2 - gapY * (rows - 1)) / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let col = 0; col < cols; col++) {
+            const x = padX + col * (fw + gapX);
+            const y = padY + r * (fh + gapY);
+            ctx.fillStyle = '#d9dee6';
+            ctx.fillRect(x, y, fw, fh);
+            ctx.fillStyle = '#181b20';
+            ctx.fillRect(x + 6, y + 6, fw - 12, fh - 16);
+            const tone = 85 + ((r * 41 + col * 57) % 130);
+            ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
+            ctx.beginPath();
+            ctx.arc(x + fw * 0.5, y + fh * 0.42, (fw - 28) * 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.fillRect(x + 12, y + fh * 0.65, fw - 24, fh * 0.14);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createTextSignTexture(lines, color = '#e6f2ff', glow = '#3898ff', fontSize = 54) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, 512, 512);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `600 ${fontSize}px "Noto Sans TC", sans-serif`;
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = color;
+        const lineH = fontSize * 1.25;
+        const startY = 256 - ((lines.length - 1) * lineH) / 2;
+        lines.forEach((l, i) => ctx.fillText(l, 256, startY + i * lineH));
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createBarFridgeTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 512;
+        const ctx = c.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 0, 512);
+        g.addColorStop(0, '#071d45');
+        g.addColorStop(0.5, '#0f3c8a');
+        g.addColorStop(1, '#061736');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 512);
+        ctx.textAlign = 'center';
+        ctx.font = '700 48px sans-serif';
+        ctx.shadowColor = '#3898ff';
+        ctx.shadowBlur = 20;
+        ctx.fillStyle = '#cbe6ff';
+        ctx.fillText('BAR', 128, 72);
+        for (let row = 0; row < 3; row++) {
+          ctx.fillStyle = 'rgba(255,255,255,0.2)';
+          ctx.fillRect(18, 175 + row * 105, 220, 6);
+          for (let b = 0; b < 5; b++) {
+            ctx.fillStyle = 'rgba(8,18,34,0.72)';
+            ctx.fillRect(28 + b * 42, 122 + row * 105, 24, 52);
+            ctx.fillRect(34 + b * 42, 108 + row * 105, 12, 14);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      function createCitySkylineTexture() {
+        const c = document.createElement('canvas');
+        c.width = 1024; c.height = 512;
+        const ctx = c.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 0, 512);
+        g.addColorStop(0, '#03060f');
+        g.addColorStop(0.65, '#0a1428');
+        g.addColorStop(1, '#111c33');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 1024, 512);
+        for (let i = 0; i < 140; i++) {
+          const x = Math.random() * 1024;
+          const y = 130 + Math.random() * 350;
+          const r = 4 + Math.random() * 28;
+          const colors = ['rgba(56,152,255,0.24)', 'rgba(255,190,110,0.22)', 'rgba(255,115,120,0.14)', 'rgba(220,235,255,0.16)'];
+          const rg = ctx.createRadialGradient(x, y, 1, x, y, r);
+          rg.addColorStop(0, colors[i % colors.length]);
+          rg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+      }
+
+      // 統一材質庫（全部 7 區 100% 一致）
+      const mats = {
+        wall: new THREE.MeshStandardMaterial({ map: createMicroCementTexture('#23262d', 22, 2), roughness: 0.88, metalness: 0.08 }),
+        wallDark: new THREE.MeshStandardMaterial({ map: createMicroCementTexture('#1a1d23', 18, 2), roughness: 0.9, metalness: 0.1 }),
+        floor: new THREE.MeshStandardMaterial({ map: createTileFloorTexture(), roughness: 0.32, metalness: 0.2 }),
+        ceiling: new THREE.MeshStandardMaterial({ color: 0x0f1116, roughness: 0.92, metalness: 0.16 }),
+        stoneDark: new THREE.MeshStandardMaterial({ map: createMicroCementTexture('#1c1f26', 16, 1), roughness: 0.4, metalness: 0.24 }),
+        stainless: new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.32, metalness: 0.82 }),
+        marble: new THREE.MeshStandardMaterial({ map: createMarbleTexture(), roughness: 0.22, metalness: 0.15 }),
+        metalBlack: new THREE.MeshStandardMaterial({ color: 0x111419, roughness: 0.38, metalness: 0.86 }),
+        fabricCharcoal: new THREE.MeshStandardMaterial({ color: 0x272a32, roughness: 0.92, metalness: 0.04 }),
+        glass: new THREE.MeshPhysicalMaterial({ color: 0x99b8d9, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.1, depthWrite: false }),
+        ledBlue: new THREE.MeshBasicMaterial({ color: 0x286cff }),
+        ledWarm: new THREE.MeshBasicMaterial({ color: 0xffd59c }),
+        mirror: new THREE.MeshStandardMaterial({ color: 0x9cb4cc, roughness: 0.05, metalness: 0.95 }),
+        amberBottle: new THREE.MeshStandardMaterial({ color: 0xc27027, roughness: 0.16, metalness: 0.15, transparent: true, opacity: 0.9 }),
+        greenBottle: new THREE.MeshStandardMaterial({ color: 0x1d4029, roughness: 0.18, metalness: 0.2 })
+      };
+
+      const blueGlowMat = new THREE.MeshBasicMaterial({ map: createGlowTexture('rgba(40,108,255,0.65)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const warmGlowMat = new THREE.MeshBasicMaterial({ map: createGlowTexture('rgba(255,180,95,0.52)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+
+      function addBox(parent, w, h, d, mat, x, y, z, cast = false, recv = true) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = cast;
+        m.receiveShadow = recv;
+        parent.add(m);
+        return m;
+      }
+
+      function addLed(parent, w, h, d, x, y, z, isWarm = false) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), isWarm ? mats.ledWarm : mats.ledBlue);
+        m.position.set(x, y, z);
+        parent.add(m);
+        return m;
+      }
+
+      function addFloorGlow(x, z, w, d, isWarm = false) {
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), isWarm ? warmGlowMat : blueGlowMat);
+        p.rotation.x = -Math.PI / 2;
+        p.position.set(x, 0.008, z);
+        scene.add(p);
+      }
+
+      function addCandle(parent, x, y, z) {
+        const g = new THREE.Group();
+        g.position.set(x, y, z);
+        const cup = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.048, 0.042, 0.09, 14),
+          new THREE.MeshBasicMaterial({ color: 0xffdfad, transparent: true, opacity: 0.55 })
+        );
+        cup.position.y = 0.045;
+        g.add(cup);
+        const flame = new THREE.Mesh(
+          new THREE.SphereGeometry(0.022, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xffcf70 })
+        );
+        flame.scale.set(0.7, 1.5, 0.7);
+        flame.position.y = 0.065;
+        g.add(flame);
+        candleFlames.push({ mesh: flame, phase: Math.random() * Math.PI * 2 });
+        parent.add(g);
+      }
+
+      function createDoor(id, label, hingeX, hingeZ, width, height, closedRotY, openRotY, isGlass = false, textLines = null) {
+        const pivot = new THREE.Group();
+        pivot.position.set(hingeX, 0, hingeZ);
+        pivot.rotation.y = closedRotY;
+        const g = new THREE.Group();
+        if (isGlass) {
+          addBox(g, width, 0.07, 0.06, mats.metalBlack, width / 2, height - 0.035, 0);
+          addBox(g, width, 0.09, 0.06, mats.metalBlack, width / 2, 0.045, 0);
+          addBox(g, 0.07, height, 0.06, mats.metalBlack, 0.035, height / 2, 0);
+          addBox(g, 0.07, height, 0.06, mats.metalBlack, width - 0.035, height / 2, 0);
+          const pane = addBox(g, width - 0.14, height - 0.14, 0.02, mats.glass, width / 2, height / 2, 0);
+          pane.userData = { type: 'door', doorId: id, label: `點擊開關：${label}` };
+          interactiveMeshes.push(pane);
+          if (textLines) {
+            const tp = new THREE.Mesh(
+              new THREE.PlaneGeometry(width * 0.8, width * 0.8),
+              new THREE.MeshBasicMaterial({ map: createTextSignTexture(textLines), transparent: true, side: THREE.DoubleSide })
+            );
+            tp.position.set(width / 2, height * 0.56, 0.015);
+            g.add(tp);
+          }
+        } else {
+          const leaf = addBox(g, width, height - 0.02, 0.06, mats.wallDark, width / 2, height / 2, 0, true, true);
+          leaf.userData = { type: 'door', doorId: id, label: `點擊開關：${label}` };
+          interactiveMeshes.push(leaf);
+          addBox(g, 0.14, 0.03, 0.1, mats.metalBlack, width - 0.18, 1.05, 0);
+        }
+        pivot.add(g);
+        scene.add(pivot);
+        doorControllers[id] = { pivot, closedRotY, openRotY, isOpen: false, targetRotY: closedRotY };
+      }
+
+      function createHotspot(zoneId, label, x, z) {
+        const g = new THREE.Group();
+        g.position.set(x, 0.022, z);
+        const outer = new THREE.Mesh(
+          new THREE.RingGeometry(0.26, 0.34, 32),
+          new THREE.MeshBasicMaterial({ color: 0x3898ff, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+        );
+        outer.rotation.x = -Math.PI / 2;
+        g.add(outer);
+
+        const inner = new THREE.Mesh(
+          new THREE.CircleGeometry(0.23, 32),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
+        );
+        inner.rotation.x = -Math.PI / 2;
+        inner.userData = { type: 'hotspot', zoneId, label: `前往：${label}` };
+        g.add(inner);
+
+        interactiveMeshes.push(inner);
+        hotspotItems.push({ group: g, outer, phase: Math.random() * Math.PI * 2 });
+        scene.add(g);
+      }
+
+      // =========================================================================
+      // 5. 建構整體建築外殼與隔牆
+      // =========================================================================
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), mats.floor);
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // 窗外台北夜間街道景深
+      const outerGround = new THREE.Mesh(
+        new THREE.PlaneGeometry(36, 18),
+        new THREE.MeshStandardMaterial({ color: 0x090c12, roughness: 0.28, metalness: 0.25 })
+      );
+      outerGround.rotation.x = -Math.PI / 2;
+      outerGround.position.set(0, -0.03, 17);
+      scene.add(outerGround);
+
+      const skyline = new THREE.Mesh(
+        new THREE.PlaneGeometry(28, 8.5),
+        new THREE.MeshBasicMaterial({ map: createCitySkylineTexture(), transparent: true, opacity: 0.94 })
+      );
+      skyline.position.set(0, 3.6, 15.5);
+      scene.add(skyline);
+
+      // 四周外牆
+      addBox(scene, ROOM_W + WALL_T, WALL_H, WALL_T, mats.wall, 0, WALL_H / 2, -8.25); // 北
+      addBox(scene, WALL_T, WALL_H, ROOM_D, mats.wall, -6.0, WALL_H / 2, 0);          // 西
+      addBox(scene, WALL_T, WALL_H, ROOM_D, mats.wall, 6.0, WALL_H / 2, 0);           // 東
+
+      // 南側玻璃落地窗 + 主入口大門 (Z = +8.25)
+      addBox(scene, 1.2, WALL_H, WALL_T, mats.wallDark, -5.4, WALL_H / 2, 8.25);
+      addBox(scene, 1.4, 1.3, WALL_T, mats.wallDark, -4.1, 3.15, 8.25);
+      addBox(scene, 0.25, WALL_H, WALL_T, mats.metalBlack, -3.275, WALL_H / 2, 8.25);
+      const southWin = addBox(scene, 9.15, WALL_H - 0.16, 0.05, mats.glass, 1.425, WALL_H / 2, 8.25);
+      southGlassFade.push(southWin);
+      addBox(scene, 9.15, 0.1, 0.1, mats.metalBlack, 1.425, 0.05, 8.25);
+      addBox(scene, 9.15, 0.1, 0.1, mats.metalBlack, 1.425, WALL_H - 0.05, 8.25);
+      [-1.0, 1.4, 3.8].forEach(vx => addBox(scene, 0.07, WALL_H, 0.1, mats.metalBlack, vx, WALL_H / 2, 8.25));
+
+      // 北區隔牆：員工休息室 | 廁所 (X = 0, Z = -8.25 ~ -4.25)
+      addBox(scene, WALL_T, WALL_H, 4.0, mats.wall, 0, WALL_H / 2, -6.25);
+
+      // 走廊北牆 (Z = -4.25, 含休息室門洞 X:-3.4~-2.3 與廁所門洞 X:+2.3~+3.4)
+      addBox(scene, 2.6, WALL_H, WALL_T, mats.wall, -4.7, WALL_H / 2, -4.25);
+      addBox(scene, 4.6, WALL_H, WALL_T, mats.wall, 0.0, WALL_H / 2, -4.25);
+      addBox(scene, 2.6, WALL_H, WALL_T, mats.wall, 4.7, WALL_H / 2, -4.25);
+      addBox(scene, 1.1, 1.4, WALL_T, mats.wall, -2.85, 3.1, -4.25);
+      addBox(scene, 1.1, 1.4, WALL_T, mats.wall, 2.85, 3.1, -4.25);
+
+      // 走廊南牆 (Z = -2.05, 含中央玻璃門 X:-1.8~-0.5)
+      addBox(scene, 4.2, WALL_H, WALL_T, mats.wall, -3.9, WALL_H / 2, -2.05);
+      addBox(scene, 6.5, WALL_H, WALL_T, mats.wall, 2.75, WALL_H / 2, -2.05);
+      addBox(scene, 1.3, 1.35, WALL_T, mats.wall, -1.15, 3.125, -2.05);
+
+      // 左後壁龕 / 相框牆體 (X: -6.0 ~ -2.2, Z: -2.05 ~ +0.8)
+      addBox(scene, 3.8, WALL_H, 2.85, mats.wall, -4.1, WALL_H / 2, -0.625);
+
+      // 廚房隔牆（大幅加寬：X: -0.2 ~ +6.0, Z: -2.05 ~ +2.15 = 6.2m × 4.2m = 26m²）
+      // 西牆（留出寬敞北側走道或南側傳菜通道）
+      addBox(scene, WALL_T, WALL_H, 4.2, mats.wall, -0.2, WALL_H / 2, 0.05);
+      // 南牆：西側留 1.5m 寬敞出入口 (X: -0.2 ~ +1.3), 東側設大面積黑框玻璃傳菜窗 (X: +1.8 ~ +5.4)
+      addBox(scene, 0.5, WALL_H, WALL_T, mats.wall, 1.55, WALL_H / 2, 2.15);
+      addBox(scene, 0.6, WALL_H, WALL_T, mats.wall, 5.7, WALL_H / 2, 2.15);
+      addBox(scene, 3.6, 1.05, WALL_T, mats.wall, 3.6, 0.525, 2.15); // 傳菜窗下矮牆
+      addBox(scene, 3.6, 1.35, WALL_T, mats.wall, 3.6, 3.125, 2.15); // 傳菜窗上牆
+      addBox(scene, 3.6, 1.4, 0.04, mats.glass, 3.6, 1.75, 2.15);   // 傳菜窗透明玻璃
+      addBox(scene, 1.5, 1.3, WALL_T, mats.wall, 0.55, 3.15, 2.15); // 廚房出入口門楣
+
+      // 可開關門扇
+      createDoor('main', '主入口玻璃大門', -4.8, 8.25, 1.4, 2.5, 0, Math.PI * 0.45, true, null);
+      createDoor('corridor', '走廊玻璃門', -1.8, -2.05, 1.3, 2.45, 0, Math.PI * 0.5, true, ['TALK', 'SHARE', 'CONNECT']);
+      createDoor('staff', '員工休息室門', -3.4, -4.25, 1.1, 2.4, 0, -Math.PI * 0.5, false, null);
+      createDoor('toilet', '廁所門', 2.3, -4.25, 1.1, 2.4, 0, -Math.PI * 0.5, false, null);
+
+      // =========================================================================
+      // 6. 工業風天花板、管線、嵌入式冷氣與圓筒吊燈（俯視模式自動隱藏）
+      // =========================================================================
+      const ceilSlab = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), mats.ceiling);
+      ceilSlab.rotation.x = Math.PI / 2;
+      ceilSlab.position.y = WALL_H;
+      ceilingGroup.add(ceilSlab);
+
+      [-3.8, -0.8, 2.8].forEach(px => {
+        const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, ROOM_D - 0.6, 10), mats.metalBlack);
+        duct.rotation.x = Math.PI / 2;
+        duct.position.set(px, WALL_H - 0.18, 0);
+        ceilingGroup.add(duct);
+      });
+      // 四向嵌入式天花板冷氣 (Cassette AC)
+      [[-0.8, 4.6], [2.9, 0.05]].forEach(([ax, az]) => {
+        addBox(ceilingGroup, 1.15, 0.1, 1.15, mats.metalBlack, ax, WALL_H - 0.05, az);
+        addBox(ceilingGroup, 0.85, 0.11, 0.85, new THREE.MeshBasicMaterial({ color: 0x07090d }), ax, WALL_H - 0.055, az);
+      });
+      // 吧台上方圓筒吊燈群
+      [[2.84, 3.6], [2.84, 4.8], [3.4, 6.06], [4.7, 6.06]].forEach(([lx, lz]) => {
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.35, 8), mats.metalBlack);
+        cord.position.set(lx, WALL_H - 0.675, lz);
+        ceilingGroup.add(cord);
+        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 14), mats.metalBlack);
+        lamp.position.set(lx, WALL_H - 1.38, lz);
+        ceilingGroup.add(lamp);
+        const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.045, 12), mats.ledWarm);
+        bulb.rotation.x = Math.PI / 2;
+        bulb.position.set(lx, WALL_H - 1.532, lz);
+        ceilingGroup.add(bulb);
+      });
+      scene.add(ceilingGroup);
+
+      // =========================================================================
+      // 7. 主酒吧區：L 型吧台、拱形酒櫃、BAR 冰櫃、霓虹招牌、6 高腳椅、圓桌區、相框牆
+      // =========================================================================
+      // --- L 型吧台（直臂外沿 X=2.5, 橫臂外沿 Z=6.4, 內坑寬度 > 2.2m）---
+      const barGroup = new THREE.Group();
+      // 直臂 (X: 2.5 ~ 3.18, Z: 3.0 ~ 6.4)
+      addBox(barGroup, 0.62, 1.06, 3.36, mats.stoneDark, 2.86, 0.53, 4.7, true, true);
+      addBox(barGroup, 0.72, 0.08, 3.44, mats.marble, 2.84, 1.1, 4.7, true, true);
+      addLed(barGroup, 0.035, 0.035, 3.38, 2.51, 1.04, 4.7);
+      addLed(barGroup, 0.68, 0.035, 0.035, 2.84, 1.04, 3.0);
+      addFloorGlow(2.15, 4.7, 2.6, 4.8, false);
+
+      // 橫臂 (X: 2.5 ~ 5.95, Z: 5.72 ~ 6.4)
+      addBox(barGroup, 3.36, 1.06, 0.62, mats.stoneDark, 4.24, 0.53, 6.04, true, true);
+      addBox(barGroup, 3.44, 0.08, 0.72, mats.marble, 4.22, 1.1, 6.06, true, true);
+      addLed(barGroup, 3.42, 0.035, 0.035, 4.22, 1.04, 6.38);
+      addFloorGlow(4.22, 6.75, 4.6, 2.4, false);
+
+      // 金屬腳踏管
+      const frV = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 3.3, 10), mats.metalBlack);
+      frV.rotation.x = Math.PI / 2;
+      frV.position.set(2.42, 0.22, 4.7);
+      barGroup.add(frV);
+      const frH = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 3.3, 10), mats.metalBlack);
+      frH.rotation.z = Math.PI / 2;
+      frH.position.set(4.22, 0.22, 6.46);
+      barGroup.add(frH);
+
+      // 吧台內不鏽鋼工作台與雪克杯組
+      addBox(barGroup, 0.55, 0.86, 2.2, mats.stainless, 5.65, 0.43, 4.15);
+      [3.35, 3.55, 5.1].forEach((bz, i) => {
+        const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.048, 0.22, 12), mats.stainless);
+        sh.position.set(i === 2 ? 3.8 : 2.95, 1.25, bz);
+        barGroup.add(sh);
+      });
+      scene.add(barGroup);
+
+      // --- 6 張高腳椅 ---
+      function createBarStool(x, z, rotY) {
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
+        g.rotation.y = rotY;
+        [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]].forEach(([lx, lz]) => {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.76, 8), mats.metalBlack);
+          leg.position.set(lx, 0.38, lz);
+          g.add(leg);
+        });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 8, 18), mats.metalBlack);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.25;
+        g.add(ring);
+        addBox(g, 0.4, 0.07, 0.38, mats.fabricCharcoal, 0, 0.78, 0, true, true);
+        addBox(g, 0.38, 0.26, 0.06, mats.fabricCharcoal, 0, 0.94, -0.17, true, true);
+        scene.add(g);
+      }
+      createBarStool(1.95, 3.65, Math.PI / 2);
+      createBarStool(1.95, 4.7, Math.PI / 2);
+      createBarStool(1.95, 5.75, Math.PI / 2);
+      createBarStool(3.25, 6.95, Math.PI);
+      createBarStool(4.35, 6.95, Math.PI);
+      createBarStool(5.45, 6.95, Math.PI);
+
+      // --- 右側主牆 (X = +6.0)：霓虹字 + 拱形酒櫃 + BAR 冰櫃 ---
+      const neonMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.15, 1.08),
+        new THREE.MeshBasicMaterial({ map: createNeonSignTexture(), transparent: true })
+      );
+      neonMesh.position.set(5.88, 2.38, 3.55);
+      neonMesh.rotation.y = -Math.PI / 2;
+      scene.add(neonMesh);
+
+      // 拱形酒櫃層架（暖白上燈 + 冷藍下燈）
+      addBox(scene, 0.32, 0.05, 2.15, mats.metalBlack, 5.76, 1.75, 5.05);
+      addBox(scene, 0.32, 0.05, 2.15, mats.metalBlack, 5.76, 2.28, 5.05);
+      addLed(scene, 0.03, 0.03, 2.1, 5.84, 2.75, 5.05, true);
+      addLed(scene, 0.03, 0.03, 2.1, 5.84, 1.68, 5.05, false);
+      for (let r = 0; r < 2; r++) {
+        for (let i = 0; i < 12; i++) {
+          const bz = 4.1 + i * 0.175;
+          const bh = 0.25 + (i % 3) * 0.06;
+          const bm = i % 2 === 0 ? mats.amberBottle : mats.greenBottle;
+          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, bh, 10), bm);
+          b.position.set(5.76, 1.78 + r * 0.53 + bh / 2, bz);
+          scene.add(b);
+        }
+      }
+
+      // 拱形 BAR 冰櫃
+      addBox(scene, 0.52, 1.65, 0.85, mats.metalBlack, 5.66, 0.825, 6.95);
+      const fridgeFace = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.76, 1.5),
+        new THREE.MeshBasicMaterial({ map: createBarFridgeTexture() })
+      );
+      fridgeFace.position.set(5.39, 0.825, 6.95);
+      fridgeFace.rotation.y = -Math.PI / 2;
+      scene.add(fridgeFace);
+
+      // --- 左側圓桌沙發區 ---
+      addBox(scene, 0.78, 0.45, 5.3, mats.fabricCharcoal, -5.52, 0.225, 4.15, true, true);
+      addBox(scene, 0.2, 0.96, 5.3, mats.fabricCharcoal, -5.82, 0.48, 4.15, true, true);
+      addLed(scene, 0.035, 0.035, 5.3, -5.88, 1.02, 4.15, false);
+      addFloorGlow(-4.9, 4.15, 2.2, 6.0, false);
+
+      [2.6, 4.2, 5.8].forEach(tz => {
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.425, 0.425, 0.045, 28), mats.marble);
+        top.position.set(-4.25, 0.74, tz);
+        top.castShadow = true; top.receiveShadow = true;
+        scene.add(top);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.72, 12), mats.metalBlack);
+        pole.position.set(-4.25, 0.36, tz);
+        scene.add(pole);
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.03, 20), mats.metalBlack);
+        base.position.set(-4.25, 0.015, tz);
+        scene.add(base);
+        addCandle(scene, -4.25, 0.765, tz);
+        addFloorGlow(-4.25, tz, 1.8, 1.8, true);
+
+        // 圓弧單人扶手椅
+        const ch = new THREE.Group();
+        ch.position.set(-3.18, 0, tz);
+        ch.rotation.y = -Math.PI / 2;
+        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.26, 0.09, 18), mats.fabricCharcoal);
+        seat.position.y = 0.45; seat.castShadow = true;
+        ch.add(seat);
+        const bMat = mats.fabricCharcoal.clone(); bMat.side = THREE.DoubleSide;
+        const back = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.38, 18, 1, true, Math.PI * 0.45, Math.PI * 1.1), bMat);
+        back.position.y = 0.65;
+        ch.add(back);
+        [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]].forEach(([lx, lz]) => {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.014, 0.44, 8), mats.metalBlack);
+          leg.position.set(lx, 0.22, lz);
+          ch.add(leg);
+        });
+        scene.add(ch);
+      });
+
+      // --- 7×4 黑白相框牆（設於壁龕南面 Z = +0.8）---
+      const photoWall = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.4, 1.6),
+        new THREE.MeshBasicMaterial({ map: createPhotoWallTexture(), transparent: true })
+      );
+      photoWall.position.set(-4.1, 2.02, 0.82);
+      scene.add(photoWall);
+
+      // =========================================================================
+      // 8. 大幅加寬廚房 (26m²)、走廊、廁所 (24m²)、員工休息室 (24m²)
+      // =========================================================================
+      // --- 廚房 (X: -0.2 ~ +6.0, Z: -2.05 ~ +2.15, U型寬敞配置，中央留 2.7m 走道) ---
+      // 北牆爐具檯面 + 大型消光黑抽油煙機
+      addBox(scene, 5.0, 0.9, 0.78, mats.stainless, 3.0, 0.45, -1.58, true, true);
+      addLed(scene, 4.9, 0.03, 0.03, 3.0, 0.86, -1.18, true);
+      addBox(scene, 2.2, 0.28, 0.85, mats.metalBlack, 2.8, 2.28, -1.55);
+      addBox(scene, 0.65, 1.35, 0.45, mats.metalBlack, 2.8, 3.08, -1.6);
+      addLed(scene, 2.1, 0.025, 0.025, 2.8, 2.13, -1.15, false);
+
+      // 東牆商務雙門冷藏冰箱 + 備料長桌
+      addBox(scene, 0.85, 2.25, 1.45, mats.stainless, 5.48, 1.125, -0.35, true, true);
+      addBox(scene, 0.78, 0.9, 1.85, mats.stainless, 5.52, 0.45, 1.2, true, true);
+      addLed(scene, 0.03, 0.03, 1.8, 5.12, 0.86, 1.2, true);
+
+      // 南牆備料洗碗台（傳菜窗下方）
+      addBox(scene, 3.4, 0.9, 0.72, mats.stainless, 3.6, 0.45, 1.72, true, true);
+      addLed(scene, 3.3, 0.03, 0.03, 3.6, 0.86, 1.35, true);
+      addFloorGlow(2.9, 0.05, 4.6, 3.2, true);
+
+      // --- 走廊 (Z: -4.25 ~ -2.05) ---
+      addLed(scene, 11.6, 0.04, 0.03, 0, 0.12, -4.15, false);
+      addLed(scene, 11.6, 0.04, 0.03, 0, 3.62, -3.15, false);
+      addFloorGlow(0, -3.15, 10.5, 2.2, false);
+      // 門牌燈示
+      const signStaff = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 0.3),
+        new THREE.MeshBasicMaterial({ map: createTextSignTexture(['員工休息室'], '#dceeff', '#3898ff', 68), transparent: true })
+      );
+      signStaff.position.set(-2.85, 2.65, -4.16);
+      scene.add(signStaff);
+
+      const signToilet = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.75, 0.3),
+        new THREE.MeshBasicMaterial({ map: createTextSignTexture(['廁所 WC'], '#dceeff', '#3898ff', 68), transparent: true })
+      );
+      signToilet.position.set(2.85, 2.65, -4.16);
+      scene.add(signToilet);
+
+      // --- 廁所 (X: 0 ~ +6.0, Z: -8.25 ~ -4.25) ---
+      addBox(scene, 2.6, 0.28, 0.65, mats.marble, 3.4, 0.82, -7.82, true, true);
+      addLed(scene, 2.5, 0.03, 0.03, 3.4, 0.67, -7.49, false);
+      [2.75, 4.05].forEach(bx => {
+        const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.14, 18), mats.metalBlack);
+        basin.position.set(bx, 1.02, -7.82);
+        scene.add(basin);
+        const mirror = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 1.35), mats.mirror);
+        mirror.position.set(bx, 1.85, -8.15);
+        scene.add(mirror);
+        addLed(scene, 0.92, 0.03, 0.02, bx, 2.54, -8.14, true);
+        addLed(scene, 0.92, 0.03, 0.02, bx, 1.16, -8.14, false);
+      });
+      // 兩個深炭灰隔間
+      addBox(scene, 0.08, 2.35, 1.8, mats.wallDark, 1.45, 1.175, -7.25);
+      addBox(scene, 0.45, 0.48, 0.62, mats.stoneDark, 0.75, 0.24, -7.75);
+      addBox(scene, 0.08, 2.35, 1.8, mats.wallDark, 5.1, 1.175, -7.25);
+
+      // --- 員工休息室 (X: -6.0 ~ 0, Z: -8.25 ~ -4.25) ---
+      addBox(scene, 2.75, 0.46, 0.82, mats.fabricCharcoal, -3.55, 0.23, -7.72, true, true);
+      addBox(scene, 2.75, 0.94, 0.2, mats.fabricCharcoal, -3.55, 0.47, -8.06, true, true);
+      addLed(scene, 2.75, 0.03, 0.03, -3.55, 0.98, -8.12, false);
+      const stTop = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.045, 22), mats.marble);
+      stTop.position.set(-3.55, 0.5, -6.55);
+      scene.add(stTop);
+      const stPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.48, 12), mats.metalBlack);
+      stPole.position.set(-3.55, 0.24, -6.55);
+      scene.add(stPole);
+      addCandle(scene, -3.55, 0.52, -6.55);
+      // 整排消光黑個人置物櫃
+      addBox(scene, 0.58, 2.05, 2.4, mats.metalBlack, -0.35, 1.025, -6.85, true, true);
+      // 迷你咖啡茶水吧台
+      addBox(scene, 0.65, 0.9, 1.9, mats.stoneDark, -5.58, 0.45, -5.8, true, true);
+      addLed(scene, 0.03, 0.03, 1.85, -5.25, 0.86, -5.8, true);
+
+      // =========================================================================
+      // 9. 燈光系統（精簡核心光源 + 3 種模式切換）
+      // =========================================================================
+      moodLights.ambient = new THREE.AmbientLight(0x283650, 0.72);
+      scene.add(moodLights.ambient);
+
+      moodLights.hemi = new THREE.HemisphereLight(0x6b8fd4, 0x161a20, 0.58);
+      scene.add(moodLights.hemi);
+
+      moodLights.dir = new THREE.DirectionalLight(0xaec8ff, 0.92);
+      moodLights.dir.position.set(4, 11, 8);
+      moodLights.dir.castShadow = true;
+      moodLights.dir.shadow.mapSize.set(1024, 1024);
+      scene.add(moodLights.dir);
+
+      function addPoint(color, intensity, dist, x, y, z) {
+        const p = new THREE.PointLight(color, intensity, dist, 1.5);
+        p.position.set(x, y, z);
+        scene.add(p);
+        moodLights.points.push({ light: p, base: intensity });
+        return p;
+      }
+
+      addPoint(0x286cff, 4.8, 9.0, 2.9, 1.15, 4.8);    // 吧台冷藍主光
+      addPoint(0x3898ff, 3.6, 7.5, 5.2, 2.3, 3.6);     // 霓虹藍光
+      addPoint(0xffc985, 3.0, 7.0, 5.2, 2.45, 5.05);   // 酒櫃琥珀暖光
+      addPoint(0xffb56b, 2.6, 6.5, -4.1, 1.65, 4.2);   // 圓桌區暖燭光
+      addPoint(0xffe0b8, 2.2, 6.0, -4.1, 2.85, 1.75);  // 相框牆聚光
+      addPoint(0x286cff, 3.0, 8.0, 0.0, 2.0, -3.15);   // 走廊冷藍光
+      addPoint(0xffe2be, 3.4, 9.5, 2.9, 2.75, 0.05);   // 加寬廚房作業主光
+      addPoint(0xa6cbff, 2.6, 7.5, 3.2, 2.4, -6.5);    // 廁所主光
+      addPoint(0xffcb96, 2.5, 7.5, -3.2, 2.4, -6.5);   // 員工休息室暖光
+
+      // 空中微塵粒子
+      const pCount = 150;
+      const pGeo = new THREE.BufferGeometry();
+      const pArr = new Float32Array(pCount * 3);
+      for (let i = 0; i < pCount; i++) {
+        pArr[i * 3] = (Math.random() - 0.5) * ROOM_W;
+        pArr[i * 3 + 1] = 0.5 + Math.random() * 3.0;
+        pArr[i * 3 + 2] = (Math.random() - 0.5) * ROOM_D;
+      }
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+      const dustPoints = new THREE.Points(
+        pGeo,
+        new THREE.PointsMaterial({ color: 0xffe4b8, size: 0.03, transparent: true, opacity: 0.36 })
+      );
+      scene.add(dustPoints);
+
+      // 地面導覽光環 (8 個 360° 站點)
+      createHotspot('entrance', '入口全景', -1.6, 7.05);
+      createHotspot('barSeats', '吧台位', 0.4, 5.2);
+      createHotspot('bar', 'L型吧台內部', 4.35, 4.35);
+      createHotspot('tables', '圓桌區', -2.1, 5.9);
+      createHotspot('corridor', '走廊', -1.15, -3.15);
+      createHotspot('kitchen', '廚房 (加寬26m²)', 2.8, 0.05);
+      createHotspot('toilet', '廁所', 2.6, -5.2);
+      createHotspot('staff', '員工休息室', -2.6, -5.2);
+
+      // 尺寸浮動 DOM 標籤
+      const dimLayer = document.getElementById('dim-labels-layer');
+      const dimEls = DIM_LABELS.map(item => {
+        const el = document.createElement('div');
+        el.className = 'dim-label';
+        el.innerHTML = item.text;
+        dimLayer.appendChild(el);
+        return { el, pos: item.pos };
+      });
+
+      // =========================================================================
+      // 10. 區域切換、燈光模式、視角模式與 UI 互動
+      // =========================================================================
+      function goToZone(zoneId) {
+        const z = ZONES[zoneId];
+        if (!z) return;
+        currentZone = zoneId;
+        if (viewMode === 'dollhouse') {
+          setViewMode('360');
+        }
+        camState.targetPos.copy(z.pos);
+        camState.targetYaw = z.yaw;
+        camState.targetPitch = z.pitch;
+        camState.targetFov = z.fov;
+
+        Object.keys(doorControllers).forEach(k => {
+          if (z.openDoors.includes(k)) {
+            doorControllers[k].isOpen = true;
+            doorControllers[k].targetRotY = doorControllers[k].openRotY;
+          }
+        });
+
+        document.getElementById('zone-title').textContent = z.name;
+        document.getElementById('zone-area').textContent = z.area;
+        document.getElementById('zone-desc').textContent = z.desc;
+        document.querySelectorAll('.zone-btn').forEach(b => b.classList.toggle('active', b.dataset.zone === zoneId));
+        document.querySelectorAll('.map-zone').forEach(m => m.classList.toggle('active', m.dataset.zone === zoneId));
+      }
+
+      function setViewMode(mode) {
+        viewMode = mode;
+        const isDoll = mode === 'dollhouse';
+        ceilingGroup.visible = !isDoll;
+        southGlassFade.forEach(m => { m.material.opacity = isDoll ? 0.08 : 0.22; });
+        document.getElementById('btn-mode-360').classList.toggle('active', !isDoll);
+        document.getElementById('btn-mode-dollhouse').classList.toggle('active', isDoll);
+      }
+
+      function setLightMood(mood) {
+        if (mood === 'bright') {
+          moodLights.ambient.intensity = 1.95;
+          moodLights.hemi.intensity = 1.3;
+          moodLights.dir.intensity = 1.65;
+          renderer.toneMappingExposure = 1.48;
+          scene.fog.density = 0.009;
+        } else if (mood === 'warm') {
+          moodLights.ambient.color.setHex(0x4a2f1d);
+          moodLights.ambient.intensity = 0.9;
+          moodLights.hemi.intensity = 0.45;
+          moodLights.dir.intensity = 0.65;
+          renderer.toneMappingExposure = 1.28;
+          scene.fog.density = 0.025;
+        } else {
+          moodLights.ambient.color.setHex(0x283650);
+          moodLights.ambient.intensity = 0.72;
+          moodLights.hemi.intensity = 0.58;
+          moodLights.dir.intensity = 0.92;
+          renderer.toneMappingExposure = 1.18;
+          scene.fog.density = 0.022;
+        }
+        document.querySelectorAll('.mood-btn').forEach(b => b.classList.toggle('active', b.dataset.mood === mood));
+      }
+
+      // 綁定 UI
+      document.querySelectorAll('.zone-btn').forEach(b => b.addEventListener('click', () => goToZone(b.dataset.zone)));
+      document.querySelectorAll('.map-zone').forEach(m => m.addEventListener('click', () => goToZone(m.dataset.zone)));
+      document.querySelectorAll('.mood-btn').forEach(b => b.addEventListener('click', () => setLightMood(b.dataset.mood)));
+      document.getElementById('btn-mode-360').addEventListener('click', () => setViewMode('360'));
+      document.getElementById('btn-mode-dollhouse').addEventListener('click', () => setViewMode('dollhouse'));
+      document.getElementById('btn-autorotate').addEventListener('click', (e) => {
+        autoRotate = !autoRotate;
+        e.currentTarget.classList.toggle('active', autoRotate);
+      });
+      document.getElementById('btn-dims').addEventListener('click', (e) => {
+        showDims = !showDims;
+        dimLayer.classList.toggle('hidden', !showDims);
+        e.currentTarget.classList.toggle('active', showDims);
+      });
+      document.getElementById('btn-reset').addEventListener('click', () => goToZone('entrance'));
+
+      document.getElementById('btn-ctrl-toggle').addEventListener('click', (e) => {
+        const hidden = document.getElementById('ctrl-panel').classList.toggle('hidden');
+        e.currentTarget.textContent = hidden ? '展開' : '收合';
+      });
+      document.getElementById('btn-map-toggle').addEventListener('click', () => {
+        const hidden = document.getElementById('map-panel').classList.toggle('hidden');
+        document.getElementById('map-chevron').style.transform = hidden ? 'rotate(180deg)' : 'rotate(0deg)';
+      });
+
+      // =========================================================================
+      // 11. 指標、觸控、滾輪、鍵盤與 Raycasting
+      // =========================================================================
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+      const tooltip = document.getElementById('tooltip');
+      let isDragging = false;
+      let lastX = 0, lastY = 0, downX = 0, downY = 0;
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        lastX = downX = e.clientX;
+        lastY = downY = e.clientY;
+        autoRotate = false;
+        document.getElementById('btn-autorotate').classList.remove('active');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+        if (isDragging) {
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          if (viewMode === '360') {
+            camState.targetYaw -= dx * 0.0052;
+            camState.targetPitch = Math.max(-1.43, Math.min(1.43, camState.targetPitch - dy * 0.0046));
+          } else {
+            camState.targetOrbitYaw -= dx * 0.006;
+            camState.targetOrbitPitch = Math.max(0.28, Math.min(1.45, camState.targetOrbitPitch + dy * 0.005));
+          }
+          tooltip.classList.add('hidden');
+          return;
+        }
+
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(interactiveMeshes, false);
+        if (hits.length > 0 && hits[0].object.userData.label) {
+          tooltip.textContent = hits[0].object.userData.label;
+          tooltip.style.left = `${e.clientX}px`;
+          tooltip.style.top = `${e.clientY}px`;
+          tooltip.classList.remove('hidden');
+        } else {
+          tooltip.classList.add('hidden');
+        }
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) return;
+        pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(interactiveMeshes, false);
+        if (hits.length > 0) {
+          const d = hits[0].object.userData;
+          if (d.type === 'hotspot') goToZone(d.zoneId);
+          else if (d.type === 'door' && doorControllers[d.doorId]) {
+            const dc = doorControllers[d.doorId];
+            dc.isOpen = !dc.isOpen;
+            dc.targetRotY = dc.isOpen ? dc.openRotY : dc.closedRotY;
+          }
+        }
+      });
+
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        if (viewMode === '360') {
+          camState.targetFov = Math.max(40, Math.min(92, camState.targetFov + e.deltaY * 0.035));
+        } else {
+          camState.targetOrbitDist = Math.max(9, Math.min(34, camState.targetOrbitDist + e.deltaY * 0.015));
+        }
+      }, { passive: false });
+
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 12. 動畫迴圈（含雷達小地圖 FOV 扇形即時同步）
+      // =========================================================================
+      const radarDot = document.getElementById('radar-dot');
+      const radarFov = document.getElementById('radar-fov');
+      const clock = new THREE.Clock();
+
+      function updateRadar() {
+        const px = ((camState.pos.x + 6) / 12) * 120;
+        const py = ((camState.pos.z + 8.25) / 16.5) * 165;
+        radarDot.setAttribute('cx', px.toFixed(1));
+        radarDot.setAttribute('cy', py.toFixed(1));
+
+        // 視野方向向量 (-sin(yaw), -cos(yaw))
+        const dirAngle = Math.atan2(-Math.cos(camState.yaw), -Math.sin(camState.yaw));
+        const halfFov = ((camState.fov * Math.PI) / 180) * 0.55;
+        const r = 24;
+        const x1 = px + Math.cos(dirAngle - halfFov) * r;
+        const y1 = py + Math.sin(dirAngle - halfFov) * r;
+        const x2 = px + Math.cos(dirAngle + halfFov) * r;
+        const y2 = py + Math.sin(dirAngle + halfFov) * r;
+        radarFov.setAttribute('d', `M ${px} ${py} L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z`);
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const t = clock.elapsedTime;
+
+        // 自動 360° 緩慢環視
+        if (autoRotate && viewMode === '360') {
+          camState.targetYaw += dt * 0.22;
+        }
+
+        // WASD / 方向鍵移動
+        if (viewMode === '360') {
+          const speed = 3.2 * dt;
+          const fx = -Math.sin(camState.yaw);
+          const fz = -Math.cos(camState.yaw);
+          const rx = Math.cos(camState.yaw);
+          const rz = -Math.sin(camState.yaw);
+          if (keys['KeyW'] || keys['ArrowUp']) { camState.targetPos.x += fx * speed; camState.targetPos.z += fz * speed; }
+          if (keys['KeyS'] || keys['ArrowDown']) { camState.targetPos.x -= fx * speed; camState.targetPos.z -= fz * speed; }
+          if (keys['KeyA'] || keys['ArrowLeft']) { camState.targetPos.x -= rx * speed; camState.targetPos.z -= rz * speed; }
+          if (keys['KeyD'] || keys['ArrowRight']) { camState.targetPos.x += rx * speed; camState.targetPos.z += rz * speed; }
+          camState.targetPos.x = Math.max(-5.5, Math.min(5.5, camState.targetPos.x));
+          camState.targetPos.z = Math.max(-7.6, Math.min(7.7, camState.targetPos.z));
+
+          // 阻尼插值
+          camState.pos.lerp(camState.targetPos, 0.11);
+          camState.yaw += (camState.targetYaw - camState.yaw) * 0.12;
+          camState.pitch += (camState.targetPitch - camState.pitch) * 0.12;
+          camState.fov += (camState.targetFov - camState.fov) * 0.12;
+
+          camera.position.copy(camState.pos);
+          camera.rotation.set(camState.pitch, camState.yaw, 0, 'YXZ');
+          if (Math.abs(camera.fov - camState.fov) > 0.05) {
+            camera.fov = camState.fov;
+            camera.updateProjectionMatrix();
+          }
+        } else {
+          camState.orbitYaw += (camState.targetOrbitYaw - camState.orbitYaw) * 0.1;
+          camState.orbitPitch += (camState.targetOrbitPitch - camState.orbitPitch) * 0.1;
+          camState.orbitDist += (camState.targetOrbitDist - camState.orbitDist) * 0.1;
+          const cx = Math.sin(camState.orbitYaw) * Math.cos(camState.orbitPitch) * camState.orbitDist;
+          const cy = Math.sin(camState.orbitPitch) * camState.orbitDist;
+          const cz = Math.cos(camState.orbitYaw) * Math.cos(camState.orbitPitch) * camState.orbitDist;
+          camera.position.set(cx, cy, cz);
+          camera.lookAt(camState.orbitCenter);
+        }
+
+        // 門扇平滑動畫
+        Object.values(doorControllers).forEach(dc => {
+          dc.pivot.rotation.y += (dc.targetRotY - dc.pivot.rotation.y) * 0.1;
+        });
+
+        // 燭火閃爍與光環呼吸
+        candleFlames.forEach(cf => {
+          const f = 1 + Math.sin(t * 7.8 + cf.phase) * 0.12;
+          cf.mesh.scale.set(0.7, 1.5 * f, 0.7);
+        });
+        hotspotItems.forEach(h => {
+          const s = 1 + Math.sin(t * 2.5 + h.phase) * 0.1;
+          h.outer.scale.set(s, s, 1);
+        });
+        dustPoints.rotation.y = t * 0.012;
+
+        // 尺寸標註投影
+        if (showDims) {
+          dimEls.forEach(d => {
+            const v = d.pos.clone().project(camera);
+            if (v.z > 1) {
+              d.el.style.display = 'none';
+            } else {
+              d.el.style.display = 'block';
+              d.el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
+              d.el.style.top = `${(-v.y * 0.5 + 0.5) * window.innerHeight}px`;
+            }
+          });
+        }
+
+        updateRadar();
+        renderer.render(scene, camera);
+      }
+
+      // 啟動
+      setViewMode('360');
+      window.addEventListener('load', () => {
+        setTimeout(() => document.getElementById('loader').classList.add('hidden'), 400);
+        animate();
+      });
+    })();
+  </script>
+</body>
+</html>
